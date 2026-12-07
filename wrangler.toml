@@ -1,0 +1,20 @@
+name = "kampus-ride"
+main = "worker/src/index.ts"
+compatibility_date = "2026-12-01"
+
+# Frontend (Vite build output). /api/* and /bot always hit the Worker first.
+[assets]
+directory = "./web/dist"
+not_found_handling = "single-page-application"
+run_worker_first = ["/api/*", "/bot"]
+
+[vars]
+# Production default. Local dev overrides this to "true" via .dev.vars.
+DEV_MODE = "false"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "kampus-ride"
+# Placeholder: works for --local. Replace with the id from `npx wrangler d1 create kampus-ride` before using --remote / deploy.
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "worker/migrations"

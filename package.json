@@ -1,0 +1,22 @@
+{
+  "name": "kampus-ride",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "web",
+    "worker"
+  ],
+  "scripts": {
+    "predev": "node -e \"require('fs').mkdirSync('web/dist',{recursive:true})\"",
+    "dev": "concurrently -k -n worker,web -c blue,green \"wrangler dev\" \"npm run dev -w web\"",
+    "build": "npm run build -w web",
+    "deploy": "npm run build && wrangler deploy",
+    "typecheck": "npm run typecheck --workspaces",
+    "db:migrate:local": "wrangler d1 migrations apply kampus-ride --local",
+    "db:migrate:remote": "wrangler d1 migrations apply kampus-ride --remote"
+  },
+  "devDependencies": {
+    "concurrently": "^10.1.0",
+    "wrangler": "^4.171.0"
+  }
+}

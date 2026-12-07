@@ -1,16 +1,54 @@
 import { createMiddleware } from 'hono/factory';
 import { INIT_DATA_MAX_AGE_S } from './config';
-import type { AppEnv, Role, User } from './types';
+import type { Role, User } from '../../shared/types';
+import type { AppEnv } from './types';
 
-type TgUser = { id: number; first_name?: string; username?: string; photo_url?: string };
+export type TgUser = {
+  id: number;
+  first_name?: string;
+  username?: string;
+  photo_url?: string;
+  allows_write_to_pm?: boolean;
+};
+
+type DevCar = { plate: string; car_model: string; car_colour: string };
 
 /** Fake users for testing in a normal browser. Only honoured when DEV_MODE = "true". */
-const DEV_USERS: Record<string, TgUser & { role: Role }> = {
+const DEV_USERS: Record<string, TgUser & { role: Role; car?: DevCar }> = {
   passenger1: { id: 900001, first_name: 'Passenger One', username: 'dev_passenger1', role: 'passenger' },
   passenger2: { id: 900002, first_name: 'Passenger Two', username: 'dev_passenger2', role: 'passenger' },
-  driver1: { id: 900101, first_name: 'Driver One', username: 'dev_driver1', role: 'driver' },
-  driver2: { id: 900102, first_name: 'Driver Two', username: 'dev_driver2', role: 'driver' },
+  driver1: {
+    id: 900101, first_name: 'Driver One', username: 'dev_driver1', role: 'driver',
+    car: { plate: 'JQR 1234', car_model: 'Perodua Myvi', car_colour: 'White' },
+  },
+  driver2: {
+    id: 900102, first_name: 'Driver Two', username: 'dev_driver2', role: 'driver',
+    car: { plate: 'WXY 5678', car_model: 'Proton Saga', car_colour: 'Silver' },
+  },
 };
+
+/** DEV_MODE only: make sure dev drivers exist and are approved. Once per isolate. */
+let devSeeded = false;
+
+const DEV_IDS = new Set(Object.values(DEV_USERS).map((u) => u.id));
+export const isDevUserId = (id: number) => DEV_IDS.has(id);
+
+async function seedDevDrivers(db: D1Database, nowS: number) {
+  const stmts: D1PreparedStatement[] = [];
+  for (const { id, first_name, username, role, car } of Object.values(DEV_USERS)) {
+    if (!car) continue;
+    stmts.push(
+      db.prepare(
+        'INSERT OR IGNORE INTO users (telegram_id, username, first_name, role, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?5, ?5)',
+      ).bind(id, username ?? null, first_name ?? '', role, nowS),
+      db.prepare(
+        'INSERT OR IGNORE INTO drivers (user_id, plate, car_model, car_colour, approved) VALUES (?1, ?2, ?3, ?4, 1)',
+      ).bind(id, car.plate, car.car_model, car.car_colour),
+    );
+  }
+  await db.batch(stmts);
+  devSeeded = true;
+}
 
 const enc = new TextEncoder();
 
@@ -65,23 +103,35 @@ export async function verifyInitData(initData: string, botToken: string, nowS: n
   }
 }
 
-/** Insert the user, or refresh profile fields if they changed (avoids a write on every poll). */
-async function upsertUser(db: D1Database, tg: TgUser, defaultRole: Role, nowS: number): Promise<User> {
+/**
+ * Insert the user, or refresh profile fields if they changed (avoids a write on every poll).
+ * botStarted = true marks that the bot may PM them; false never clears it (only a 403 does, in notify.ts).
+ * A missing photo_url (e.g. from a bot update) keeps the stored one.
+ */
+export async function upsertUser(
+  db: D1Database,
+  tg: TgUser,
+  defaultRole: Role,
+  nowS: number,
+  botStarted = false,
+): Promise<User> {
   const [, sel] = await db.batch<User>([
     db
       .prepare(
-        `INSERT INTO users (telegram_id, username, first_name, photo_url, role, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
+        `INSERT INTO users (telegram_id, username, first_name, photo_url, role, bot_started, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?7, ?6, ?6)
          ON CONFLICT(telegram_id) DO UPDATE SET
            username = excluded.username,
            first_name = excluded.first_name,
-           photo_url = excluded.photo_url,
+           photo_url = COALESCE(excluded.photo_url, users.photo_url),
+           bot_started = MAX(users.bot_started, excluded.bot_started),
            updated_at = excluded.updated_at
          WHERE users.username IS NOT excluded.username
             OR users.first_name IS NOT excluded.first_name
-            OR users.photo_url IS NOT excluded.photo_url`,
+            OR (excluded.photo_url IS NOT NULL AND users.photo_url IS NOT excluded.photo_url)
+            OR excluded.bot_started > users.bot_started`,
       )
-      .bind(tg.id, tg.username ?? null, tg.first_name ?? '', tg.photo_url ?? null, defaultRole, nowS),
+      .bind(tg.id, tg.username ?? null, tg.first_name ?? '', tg.photo_url ?? null, defaultRole, nowS, botStarted ? 1 : 0),
     db.prepare('SELECT * FROM users WHERE telegram_id = ?1').bind(tg.id),
   ]);
   return sel.results[0];
@@ -104,9 +154,10 @@ export const auth = createMiddleware<AppEnv>(async (c, next) => {
     if (!c.env.BOT_TOKEN) return c.json({ error: 'server_misconfigured' }, 500);
     tgUser = await verifyInitData(header.slice(4), c.env.BOT_TOKEN, nowS);
   } else if (c.env.DEV_MODE === 'true') {
+    if (!devSeeded) await seedDevDrivers(c.env.DB, nowS);
     const dev = DEV_USERS[c.req.header('X-Dev-User') ?? ''];
     if (dev) {
-      const { role, ...rest } = dev;
+      const { role, car: _car, ...rest } = dev;
       tgUser = rest;
       defaultRole = role;
     }
@@ -114,6 +165,6 @@ export const auth = createMiddleware<AppEnv>(async (c, next) => {
 
   if (!tgUser) return c.json({ error: 'unauthorized' }, 401);
 
-  c.set('user', await upsertUser(c.env.DB, tgUser, defaultRole, nowS));
+  c.set('user', await upsertUser(c.env.DB, tgUser, defaultRole, nowS, tgUser.allows_write_to_pm === true));
   await next();
 });

@@ -1,5 +1,11 @@
 import { Hono } from 'hono';
 import { auth } from './auth';
+import { handleWebhook } from './bot';
+import { ApiError } from './lib';
+import driver from './routes/driver';
+import me from './routes/me';
+import offers from './routes/offers';
+import requests from './routes/requests';
 import type { AppEnv } from './types';
 
 const app = new Hono<AppEnv>();
@@ -11,16 +17,23 @@ app.get('/api/health', (c) =>
 
 // Everything else under /api requires a verified user.
 app.use('/api/*', auth);
+app.route('/api', me);
+app.route('/api', driver);
+app.route('/api', requests);
+app.route('/api', offers);
 
-app.get('/api/me', async (c) => {
-  const user = c.get('user');
-  const driver = await c.env.DB.prepare('SELECT * FROM drivers WHERE user_id = ?1').bind(user.telegram_id).first();
-  return c.json({ user, driver: driver ?? null });
+// Telegram bot webhook. Telegram echoes the secret set via setWebhook (scripts/setup-bot.mjs).
+app.post('/bot', async (c) => {
+  const secret = c.req.header('X-Telegram-Bot-Api-Secret-Token');
+  if (!c.env.WEBHOOK_SECRET || secret !== c.env.WEBHOOK_SECRET) return c.json({ error: 'unauthorized' }, 401);
+  return handleWebhook(c.env, c.req.raw);
 });
 
 app.notFound((c) => c.json({ error: 'not_found' }, 404));
-
-// Telegram bot webhook (grammY webhookCallback "cloudflare-mod" in M2).
-app.post('/bot', (c) => c.text('ok'));
+app.onError((err, c) => {
+  if (err instanceof ApiError) return c.json({ error: err.code }, err.status);
+  console.error(err);
+  return c.json({ error: 'internal' }, 500);
+});
 
 export default app;

@@ -21,3 +21,10 @@ export const DISPLAY_TZ = 'Asia/Kuala_Lumpur';
 export type Place = { id: string; label: string; lat: number; lng: number };
 /** Preset pickup/drop-off places. Filled in M4. */
 export const PRESET_PLACES: Place[] = [];
+
+/** Confirmed rides stay in the participants' feed this long after depart time. */
+export const MY_RIDE_VISIBLE_AFTER_DEPART_S = 2 * 60 * 60;
+
+/** Input limits. */
+export const MAX_PRICE_RM = 500;
+export const MAX_ETA_MIN = 240;

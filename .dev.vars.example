@@ -1,3 +1,9 @@
 # Copy to .dev.vars (gitignored). Values here override [vars] in wrangler.toml for `wrangler dev`.
-BOT_TOKEN="123456:replace-with-your-bot-token"
+BOT_TOKEN="123456:replace-with-your-dev-bot-token"
 DEV_MODE="true"
+# Telegram echoes this on every webhook call. Allowed: A-Z a-z 0-9 _ - (1–256 chars).
+WEBHOOK_SECRET="replace-with-a-long-random-string"
+# Public https URL of the app (your cloudflared tunnel in dev). Used by `npm run bot:setup`.
+PUBLIC_URL="https://example.trycloudflare.com"
+# Mini App URL for web_app buttons in bot messages (usually = PUBLIC_URL).
+MINIAPP_URL="https://example.trycloudflare.com"
